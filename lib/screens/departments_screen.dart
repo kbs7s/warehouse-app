@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
+import '../month.dart';
 import '../models.dart';
 import '../pdf.dart';
 import '../shell.dart';
@@ -36,9 +37,14 @@ List<DeptUse> departmentUse(WarehouseStore store, String from, String to) {
 
 /// The dates a department report covers, picked with chips or a calendar.
 class DateSpan {
-  const DateSpan(this.from, this.to, [this.period]);
+  const DateSpan(this.from, this.to, [this.period, this.open = false]);
   final String from, to;
   final Period? period;
+
+  /// The month that is open until it is closed by hand (Month page), up to today.
+  final bool open;
+
+  factory DateSpan.openMonth(WarehouseStore s) => DateSpan(s.openMonthStart, todayIso(), null, true);
 
   factory DateSpan.of(Period p) {
     final (a, b) = p.range();
@@ -50,17 +56,25 @@ class DateSpan {
 /// "Department report 10/2026" for a whole month, otherwise the dates.
 String reportTitle(DateSpan r) {
   final whole = r.from.length >= 10 && r.from.substring(8) == '01' && r.to.substring(0, 7) == r.from.substring(0, 7);
+  if (r.open) return tx('Department report ${fmtMonth(r.from)}', 'تقرير الأقسام ${fmtMonth(r.from)}');
   final span = r.period == Period.allTime ? tx('all time', 'كل الفترات') : whole ? fmtMonth(r.from) : '${fmtDate(r.from)} - ${fmtDate(r.to)}';
   return tx('Department report $span', 'تقرير الأقسام $span');
 }
 
 class _RangeChips extends StatelessWidget {
-  const _RangeChips({required this.range, required this.onChanged});
+  const _RangeChips({required this.store, required this.range, required this.onChanged});
+  final WarehouseStore store;
   final DateSpan range;
   final ValueChanged<DateSpan> onChanged;
 
   @override
   Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ChoiceChip(
+          label: Text(tx('Open month', 'الشهر المفتوح')),
+          selected: range.open,
+          showCheckmark: false,
+          onSelected: (_) => onChanged(DateSpan.openMonth(store)),
+        ),
         for (final p in Period.values)
           ChoiceChip(
             label: Text(p.label),
@@ -70,7 +84,7 @@ class _RangeChips extends StatelessWidget {
           ),
         ActionChip(
           avatar: const Icon(Icons.date_range, size: 18),
-          label: Text(range.period == null ? '${fmtDate(range.from)} – ${fmtDate(range.to)}' : tx('Pick dates', 'اختر التواريخ')),
+          label: Text(range.period == null && !range.open ? '${fmtDate(range.from)} – ${fmtDate(range.to)}' : tx('Pick dates', 'اختر التواريخ')),
           onPressed: () async {
             final now = DateTime.now();
             final r = await showDateRangePicker(
@@ -97,7 +111,7 @@ class DepartmentsScreen extends StatefulWidget {
 }
 
 class _DepartmentsScreenState extends State<DepartmentsScreen> {
-  DateSpan _range = DateSpan.of(Period.thisMonth);
+  late DateSpan _range = DateSpan.openMonth(widget.store);
   String _q = '';
 
   @override
@@ -128,7 +142,7 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
         ),
       ]),
       body: PageBody(children: [
-        _RangeChips(range: _range, onChanged: (r) => setState(() => _range = r)),
+        _RangeChips(store: widget.store, range: _range, onChanged: (r) => setState(() => _range = r)),
         const SizedBox(height: 14),
         TileGrid(children: [
           MetricTile(label: tx('Departments', 'الأقسام'), value: '${all.length}', icon: Icons.apartment_outlined, hint: tx('that took supplies', 'استلمت مواد')),
@@ -219,7 +233,7 @@ class _DepartmentDetailScreenState extends State<DepartmentDetailScreen> {
     return Scaffold(
       appBar: HeaderBar(title: NameText(widget.name)),
       body: PageBody(children: [
-        _RangeChips(range: _range, onChanged: (r) => setState(() => _range = r)),
+        _RangeChips(store: widget.store, range: _range, onChanged: (r) => setState(() => _range = r)),
         const SizedBox(height: 14),
         TileGrid(children: [
           MetricTile(label: tx('Issues', 'وصولات الصرف'), value: '${d.receipts.length}', icon: Icons.receipt_long_outlined),

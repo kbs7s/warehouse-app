@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
+import '../month.dart';
 import '../models.dart';
 import '../shell.dart';
 import '../store.dart';
@@ -33,7 +34,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           (p.supplier ?? '').toLowerCase().contains(q) ||
           p.lines.any((l) => (store.item(l.itemId)?.name ?? '').contains(q));
     }).toList();
-    final (from, to) = Period.thisMonth.range();
+    final (from, to) = (store.openMonthStart, '9999-12-31'); // the open month, until it is closed by hand
     final thisMonth = store.purchases.where((p) => (p.date ?? '').compareTo(from) >= 0 && (p.date ?? '').compareTo(to) <= 0);
     final unpaid = store.purchases.where((p) => p.owed > 0).length;
 

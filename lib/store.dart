@@ -477,8 +477,23 @@ class WarehouseStore extends ChangeNotifier {
   }
 
   /// The batch an issue of this item is taken from first: the soonest expiry date with stock left.
-  ExpiryBatch? nextBatch(String itemId) =>
-      item(itemId)?.expiries.where((b) => b.qty != null && b.qty! > 0).firstOrNull;
+  /// Only batches of the store the issue is taken from count ([reserve] for an emergency issue).
+  ExpiryBatch? nextBatch(String itemId, {bool reserve = false}) {
+    final it = item(itemId);
+    return it?.expiries.where((b) => b.qty != null && b.qty! > 0 && inReserve(it, b) == reserve).firstOrNull;
+  }
+
+  /// Whether a batch is in the reserve store: marked so, or its item is kept only there.
+  bool inReserve(Item it, ExpiryBatch b) => b.reserve || it.reserveOnly;
+
+  /// Saves the note shown with an item on the reserve store page.
+  void setReserveNote(String itemId, String? note) {
+    final it = item(itemId);
+    if (it == null) return;
+    final n = note?.trim();
+    it.reserveNote = (n == null || n.isEmpty) ? null : n;
+    _changed();
+  }
 
   /// Oldest expiry first: lowers the item's batches by what an issue takes (or gives it back),
   /// and notes on each line which batches it came from.
@@ -491,21 +506,21 @@ class WarehouseStore extends ChangeNotifier {
         final taken = <ExpiryBatch>[];
         for (final b in [...it.expiries]) {
           if (left <= 0) break;
-          if (b.qty == null || b.qty! <= 0) continue;
+          if (b.qty == null || b.qty! <= 0 || inReserve(it, b) != r.fromReserve) continue;
           final q = b.qty! < left ? b.qty! : left;
           b.qty = b.qty! - q;
           left -= q;
-          taken.add(ExpiryBatch(date: b.date, qty: q, lot: b.lot));
+          taken.add(ExpiryBatch(date: b.date, qty: q, lot: b.lot, reserve: b.reserve));
           if (b.qty == 0) it.expiries.remove(b);
         }
         l.taken = taken.isEmpty ? null : taken;
       } else {
         for (final t in l.taken ?? const <ExpiryBatch>[]) {
-          final b = it.expiries.where((b) => b.date == t.date && b.lot == t.lot && b.qty != null).firstOrNull;
+          final b = it.expiries.where((b) => b.date == t.date && b.lot == t.lot && b.reserve == t.reserve && b.qty != null).firstOrNull;
           if (b != null) {
             b.qty = b.qty! + (t.qty ?? 0);
           } else {
-            it.expiries.add(ExpiryBatch(date: t.date, qty: t.qty, lot: t.lot));
+            it.expiries.add(ExpiryBatch(date: t.date, qty: t.qty, lot: t.lot, reserve: t.reserve));
             it.expiries.sort((a, b) => a.date.compareTo(b.date));
           }
         }
@@ -533,7 +548,40 @@ class WarehouseStore extends ChangeNotifier {
   /// Moves [qty] of an item to the reserve store, or back to the main store.
   void transfer(String itemId, num qty, {required bool toReserve, required String date}) {
     transfers.add(Transfer(no: nextTransferNo, date: date, itemId: itemId, qty: qty, toReserve: toReserve));
+    _moveBatches(itemId, qty, toReserve: toReserve);
     _changed();
+  }
+
+  /// The expiry dates follow the boxes moved: to the reserve go the latest dates (the main store
+  /// keeps the soonest, to use first); back to the main store come the soonest.
+  void _moveBatches(String itemId, num qty, {required bool toReserve}) {
+    final it = item(itemId);
+    if (it == null || it.reserveOnly) return;
+    final from = [for (final b in it.expiries) if (b.reserve != toReserve && b.qty != null && b.qty! > 0) b];
+    var left = qty;
+    for (final b in toReserve ? from.reversed : from) {
+      if (left <= 0) break;
+      final q = b.qty! < left ? b.qty! : left;
+      left -= q;
+      if (q == b.qty) {
+        b.reserve = toReserve;
+      } else {
+        b.qty = b.qty! - q;
+        it.expiries.add(ExpiryBatch(date: b.date, qty: q, lot: b.lot, reserve: toReserve));
+      }
+    }
+    // One line per date, lot and store.
+    final merged = <String, ExpiryBatch>{};
+    for (final b in it.expiries) {
+      final k = '${b.date}|${b.lot}|${b.reserve}|${b.qty == null}';
+      final m = merged[k];
+      if (m == null || b.qty == null) {
+        merged[k] ??= b;
+      } else {
+        m.qty = m.qty! + b.qty!;
+      }
+    }
+    it.expiries = merged.values.toList()..sort((a, b) => a.date.compareTo(b.date));
   }
 
   void deleteTransfer(int no) {
@@ -622,11 +670,11 @@ class WarehouseStore extends ChangeNotifier {
       final it = item(l.itemId);
       if (l.expiry == null || it == null) continue;
       if (add) {
-        it.expiries.add(ExpiryBatch(date: l.expiry!, qty: l.qty, lot: l.lot));
+        it.expiries.add(ExpiryBatch(date: l.expiry!, qty: l.qty, lot: l.lot, reserve: p.toReserve));
         it.expiries.sort((a, b) => a.date.compareTo(b.date));
       } else {
         // The exact batch if it is unchanged, otherwise the same date and lot edited on the expiry page.
-        final same = it.expiries.where((b) => b.date == l.expiry && b.lot == l.lot);
+        final same = it.expiries.where((b) => b.date == l.expiry && b.lot == l.lot && b.reserve == p.toReserve);
         final b = same.where((b) => b.qty == l.qty).firstOrNull ?? same.firstOrNull;
         if (b != null) it.expiries.remove(b);
       }

@@ -18,6 +18,7 @@ class Item {
     this.openingReserve = 0,
     this.reserveOnly = false,
     this.barcode,
+    this.reserveNote,
     List<ExpiryBatch>? expiries,
   }) : expiries = expiries ?? [];
 
@@ -35,6 +36,7 @@ class Item {
   num openingReserve; // part of openingQty that starts in the reserve (emergency) store
   bool reserveOnly; // kept only in the reserve store: hidden from the main store's lists and count
   String? barcode; // the maker's barcode on the box, when it has one (the item code always works too)
+  String? reserveNote; // a note about this item in the reserve store (shelf, who may use it...)
 
   factory Item.fromJson(Map<String, dynamic> j) => Item(
         id: j['id'] as String,
@@ -50,6 +52,7 @@ class Item {
         openingReserve: _n(j['openingReserve']),
         reserveOnly: j['reserveOnly'] == true,
         barcode: j['barcode'] as String?,
+        reserveNote: j['reserveNote'] as String?,
         expiries: [for (final e in (j['expiries'] as List? ?? [])) ExpiryBatch.fromJson(e as Map<String, dynamic>)],
       );
 
@@ -67,20 +70,23 @@ class Item {
         if (openingReserve != 0) 'openingReserve': openingReserve,
         if (reserveOnly) 'reserveOnly': true,
         if (barcode != null) 'barcode': barcode,
+        if (reserveNote != null && reserveNote!.isNotEmpty) 'reserveNote': reserveNote,
         if (expiries.isNotEmpty) 'expiries': [for (final e in expiries) e.toJson()],
       };
 }
 
 /// Part of an item's stock that expires on one date: how many (if known) and the lot number.
 class ExpiryBatch {
-  ExpiryBatch({required this.date, this.qty, this.lot});
+  ExpiryBatch({required this.date, this.qty, this.lot, this.reserve = false});
   String date; // yyyy-MM-dd
   num? qty;
   String? lot;
+  bool reserve; // these boxes are in the reserve (emergency) store
 
   factory ExpiryBatch.fromJson(Map<String, dynamic> j) =>
-      ExpiryBatch(date: j['date'] as String, qty: j['qty'] as num?, lot: j['lot'] as String?);
-  Map<String, dynamic> toJson() => {'date': date, if (qty != null) 'qty': qty, if (lot != null) 'lot': lot};
+      ExpiryBatch(date: j['date'] as String, qty: j['qty'] as num?, lot: j['lot'] as String?, reserve: j['reserve'] == true);
+  Map<String, dynamic> toJson() =>
+      {'date': date, if (qty != null) 'qty': qty, if (lot != null) 'lot': lot, if (reserve) 'reserve': true};
 }
 
 class Customer {

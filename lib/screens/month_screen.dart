@@ -169,6 +169,12 @@ class _MonthScreenState extends State<MonthScreen> {
   }
 }
 
+/// Whether the calendar month the open month started in is already over.
+bool _overdue(String from) {
+  final d = DateTime.parse(from), now = DateTime.now();
+  return !DateTime(now.year, now.month, now.day).isBefore(DateTime(d.year, d.month + 1));
+}
+
 class _OpenMonthCard extends StatelessWidget {
   const _OpenMonthCard({required this.store, required this.from, required this.to});
   final WarehouseStore store;
@@ -201,9 +207,26 @@ class _OpenMonthCard extends StatelessWidget {
             style: t.textTheme.headlineSmall!.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
         Text(
-            tx('Spend counts from this date. At month end, close the month: it is kept in the Archive, numbering starts again from 1, and the stock left becomes the new month\'s start.',
-                'يُحسب الصرف من هذا التاريخ. في نهاية الشهر أغلق الشهر: يُحفظ في الأرشيف، ويبدأ الترقيم من 1، ويصبح الرصيد المتبقي رصيد أول الشهر الجديد.'),
+            tx('Spend counts from this date and nothing resets by itself. When the stock count is done, close the month: it is kept in the Archive, numbering starts again from 1, and the stock left becomes the new month\'s start.',
+                'يُحسب الصرف من هذا التاريخ ولا يُصفَّر شيء تلقائياً. بعد أن تنتهي من الجرد أغلق الشهر: يُحفظ في الأرشيف، ويبدأ الترقيم من 1، ويصبح الرصيد المتبقي رصيد أول الشهر الجديد.'),
             style: t.textTheme.bodyMedium!.copyWith(color: Colors.white70)),
+          if (_overdue(from)) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(color: Colors.white.withValues(alpha: .14), borderRadius: BorderRadius.circular(10)),
+              child: Row(children: [
+                const Icon(Icons.info_outline, color: Colors.white, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      tx('${fmtMonth(from)} has ended. It stays open while you count: close it when you are ready.',
+                          'انتهى شهر ${fmtMonth(from)}. يبقى مفتوحاً حتى تنتهي من الجرد براحتك، ثم أغلقه.'),
+                      style: t.textTheme.bodyMedium!.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+                ),
+              ]),
+            ),
+          ],
         const SizedBox(height: 16),
         Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (phone) SizedBox(width: double.infinity, child: close) else close,
