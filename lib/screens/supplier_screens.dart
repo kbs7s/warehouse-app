@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
+import '../month.dart';
 import '../models.dart';
 import '../shell.dart';
 import '../store.dart';
@@ -34,7 +35,7 @@ class _SupplierPaymentsScreenState extends State<SupplierPaymentsScreen> {
         final c = s.owedTo(b).compareTo(s.owedTo(a));
         return c != 0 ? c : a.compareTo(b);
       });
-    final (from, to) = Period.thisMonth.range();
+    final (from, to) = (s.openMonthStart, '9999-12-31'); // the open month, until it is closed by hand
     final paidThisMonth = [
       for (final p in s.purchases)
         for (final x in p.paidLog ?? const <PurchasePaid>[])

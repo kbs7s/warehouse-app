@@ -359,7 +359,7 @@ class _ReceiptEditorState extends State<ReceiptEditor> {
   /// Which expiry batch this line is taken from (oldest first), shown under the item.
   String? _batchHint(String itemId) {
     final saved = widget.existing?.lines.where((l) => l.itemId == itemId).firstOrNull?.taken;
-    final b = (saved != null && saved.isNotEmpty) ? saved.first : store.nextBatch(itemId);
+    final b = (saved != null && saved.isNotEmpty) ? saved.first : store.nextBatch(itemId, reserve: _reserve);
     if (b == null) return null;
     final lot = (b.lot ?? '').isEmpty ? '' : tx(' · lot ${b.lot}', ' · تشغيلة ${b.lot}');
     return tx('Taken from the batch expiring ${fmtDate(b.date)}$lot', 'يُصرف من الوجبة التي تنتهي ${fmtDate(b.date)}$lot');

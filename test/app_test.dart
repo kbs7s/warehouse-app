@@ -274,8 +274,10 @@ void main() {
     await t.pumpAndSettle();
     expect(store.monthCloses.single.from, '2026-09-01');
     expect(store.monthCloses.single.stats, {'operations': 120});
-    expect(find.text('September 2026'), findsWidgets);
+    expect(find.textContaining('September 2026'), findsWidgets);
     expect(find.text('10/2026'), findsOneWidget);
+    await t.ensureVisible(find.text('All in Archive')); // below the "month has ended" note
+    await t.pumpAndSettle();
     await t.tap(find.text('All in Archive'));
     await t.pumpAndSettle();
     expect(find.text('Figures to fill'), findsOneWidget);
@@ -482,7 +484,8 @@ void main() {
     await go(t, 'Reserve');
     expect(find.byType(Drawer), findsNothing); // the panel closes once a section is picked
     expect(find.text('Move to reserve'), findsOneWidget);
-    expect(find.text('Add item to reserve'), findsOneWidget);
+    expect(find.text('Add items to reserve'), findsOneWidget);
+    expect(find.text('New item'), findsOneWidget);
     await go(t, 'Count');
     await t.tap(find.widgetWithText(ChoiceChip, 'Reserve store'));
     await t.pumpAndSettle();

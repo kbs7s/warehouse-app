@@ -120,11 +120,23 @@ String _nextDay(String iso) {
 }
 
 extension MonthBook on WarehouseStore {
-  /// First day of the month that is still open: the day after the last close, or the first of
-  /// this calendar month before anything has been closed. Can be changed on the Month page.
+  /// First day of the month that is still open: the day after the last close, or, before anything
+  /// has been closed, the first record kept. Can be changed on the Month page.
+  /// It never moves with the calendar: the month stays open, and its spend keeps counting, until
+  /// it is closed by hand on the Month page (after the stock count, whenever that is done).
   String get openMonthStart {
     if (monthStart != null) return monthStart!;
     if (monthCloses.isNotEmpty) return _nextDay(monthCloses.last.to);
+    final dates = [
+      for (final r in receipts) r.date,
+      for (final p in purchases) p.date,
+      for (final t in transfers) t.date,
+    ].whereType<String>().where((d) => d.length >= 10).toList()
+      ..sort();
+    if (dates.isNotEmpty) {
+      final d = DateTime.parse(dates.first);
+      return isoDate(DateTime(d.year, d.month));
+    }
     final n = DateTime.now();
     return isoDate(DateTime(n.year, n.month));
   }

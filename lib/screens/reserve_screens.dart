@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../expiry.dart';
 import '../l10n.dart';
 import '../shell.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../ui.dart';
+import 'expiry_screens.dart';
 import 'item_picker.dart';
 import 'item_screens.dart';
+import 'purchase_screens.dart';
 import 'receipt_screens.dart';
 
 /// The reserve store: items moved from the main store, and items kept only here, for emergencies.
@@ -28,6 +31,11 @@ class _ReserveScreenState extends State<ReserveScreen> {
     final all = s.allStockList;
     bool inReserve(x) => x.reserve != 0 || x.item.reserveOnly;
     final held = all.where(inReserve).length;
+    // Soonest reserve date of each item, for the list.
+    final soonest = <String, ExpiryInfo>{};
+    for (final e in s.expiryList(all: true, reserve: true)) {
+      soonest.putIfAbsent(e.item.id, () => e);
+    }
     final q = _q.trim().toLowerCase();
     final rows = all
         .where((x) => !_inReserveOnly || inReserve(x))
@@ -51,6 +59,12 @@ class _ReserveScreenState extends State<ReserveScreen> {
         header: [
           Wrap(spacing: 12, runSpacing: 8, children: [
             FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => PurchaseEditor(store: s, toReserve: true), fullscreenDialog: true)),
+              icon: const Icon(Icons.add_box_outlined),
+              label: Text(tx('Add items to reserve', 'إضافة مواد للاحتياط')),
+            ),
+            OutlinedButton.icon(
               onPressed: () => moveStock(context, s, toReserve: true),
               icon: const Icon(Icons.move_down),
               label: Text(tx('Move to reserve', 'نقل إلى الاحتياط')),
@@ -63,7 +77,7 @@ class _ReserveScreenState extends State<ReserveScreen> {
             OutlinedButton.icon(
               onPressed: () => editItem(context, s, null, reserveOnly: true),
               icon: const Icon(Icons.add),
-              label: Text(tx('Add item to reserve', 'إضافة مادة للاحتياط')),
+              label: Text(tx('New item', 'مادة جديدة')),
             ),
           ]),
           const SizedBox(height: 12),
@@ -80,18 +94,149 @@ class _ReserveScreenState extends State<ReserveScreen> {
         itemCount: rows.length,
         itemBuilder: (_, i) {
           final x = rows[i];
+          final e = soonest[x.item.id];
+          final note = x.item.reserveNote;
           return ListTile(
             title: NameText(x.item.name, style: const TextStyle(fontSize: 16.5)),
-            subtitle: Text(x.item.reserveOnly
-                ? '${x.item.id} · ${x.item.unit} · ${tx('reserve only', 'احتياط فقط')}'
-                : '${x.item.id} · ${x.item.unit} · ${tx('main store', 'الأساسي')} ${fmtQty(x.qty)}'),
+            subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(x.item.reserveOnly
+                  ? '${x.item.id} · ${x.item.unit} · ${tx('reserve only', 'احتياط فقط')}'
+                  : '${x.item.id} · ${x.item.unit} · ${tx('main store', 'الأساسي')} ${fmtQty(x.qty)}'),
+              if (e != null) ...[
+                const SizedBox(height: 4),
+                Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(tx('Expires ${fmtDate(e.batch.date)}', 'ينتهي ${fmtDate(e.batch.date)}')),
+                  ExpiryChip(e),
+                ]),
+              ],
+              if (note != null) ...[
+                const SizedBox(height: 4),
+                Row(children: [
+                  const Icon(Icons.sticky_note_2_outlined, size: 16),
+                  const SizedBox(width: 4),
+                  Expanded(child: Text(note, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                ]),
+              ],
+            ]),
+            isThreeLine: e != null || note != null,
             trailing: Text(fmtQty(x.reserve),
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: x.reserve < 0 ? AppColors.bad : null)),
-            onTap: () => x.item.reserveOnly
-                ? Navigator.of(context).push(MaterialPageRoute(builder: (_) => ItemDetailScreen(store: s, itemId: x.item.id)))
-                : moveStock(context, s, itemId: x.item.id, toReserve: true),
+            onTap: () => openReserveItem(context, s, x.item.id),
           );
         },
+      ),
+    );
+  }
+}
+
+/// One item of the reserve store: its quantity, note, expiry dates, and what can be done with it.
+Future<void> openReserveItem(BuildContext context, WarehouseStore store, String itemId) => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => ListenableBuilder(listenable: store, builder: (_, _) => _ReserveItemSheet(store: store, itemId: itemId)),
+    );
+
+class _ReserveItemSheet extends StatefulWidget {
+  const _ReserveItemSheet({required this.store, required this.itemId});
+  final WarehouseStore store;
+  final String itemId;
+
+  @override
+  State<_ReserveItemSheet> createState() => _ReserveItemSheetState();
+}
+
+class _ReserveItemSheetState extends State<_ReserveItemSheet> {
+  late final _note = TextEditingController(text: widget.store.item(widget.itemId)?.reserveNote ?? '');
+
+  void _saveNote() {
+    if ((_note.text.trim()) != (widget.store.item(widget.itemId)?.reserveNote ?? '')) {
+      widget.store.setReserveNote(widget.itemId, _note.text);
+    }
+  }
+
+  @override
+  void dispose() {
+    _saveNote();
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.store;
+    final t = Theme.of(context);
+    final it = s.item(widget.itemId);
+    if (it == null) return const SizedBox.shrink();
+    final st = s.stock(it.id);
+    final dates = [for (final e in s.expiryList(all: true, reserve: true)) if (e.item.id == it.id) e];
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          NameText(it.name, style: t.textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(
+              it.reserveOnly
+                  ? tx('In reserve ${fmtQty(st.reserve)} ${it.unit} · reserve only', 'في الاحتياط ${fmtQty(st.reserve)} ${it.unit} · احتياط فقط')
+                  : tx('In reserve ${fmtQty(st.reserve)} ${it.unit} · main store ${fmtQty(st.qty)}',
+                      'في الاحتياط ${fmtQty(st.reserve)} ${it.unit} · الأساسي ${fmtQty(st.qty)}'),
+              style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _note,
+            minLines: 2,
+            maxLines: 4,
+            onEditingComplete: _saveNote,
+            onTapOutside: (_) => _saveNote(),
+            decoration: InputDecoration(
+              labelText: tx('Notes', 'ملاحظات'),
+              hintText: tx('For example: shelf 3, for the operating room only', 'مثلاً: الرف 3، للعمليات فقط'),
+              prefixIcon: const Icon(Icons.sticky_note_2_outlined),
+            ),
+          ),
+          SectionTitle(
+            tx('Expiry dates in the reserve', 'تواريخ الانتهاء في الاحتياط'),
+            trailing: TextButton.icon(
+              onPressed: () => editExpiry(context, s, it.id, reserve: true),
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(tx('Add', 'إضافة')),
+            ),
+          ),
+          if (dates.isEmpty)
+            Text(tx('No expiry dates entered for the reserve.', 'لا توجد تواريخ انتهاء مُدخلة للاحتياط.'),
+                style: TextStyle(color: t.colorScheme.onSurfaceVariant))
+          else
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: [
+                for (final (i, e) in dates.indexed) ...[
+                  if (i > 0) const Divider(height: 1),
+                  ListTile(
+                    dense: true,
+                    onTap: () => editExpiry(context, s, it.id, batch: e.batch),
+                    leading: Icon(e.level == ExpiryLevel.expired ? Icons.dangerous_outlined : Icons.event, color: expiryColor(e.level)),
+                    title: Text(batchLine(e.batch, it.unit), style: const TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: ExpiryChip(e),
+                  ),
+                ],
+              ]),
+            ),
+          const SizedBox(height: 16),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            if (!it.reserveOnly)
+              FilledButton.tonalIcon(
+                onPressed: () => moveStock(context, s, itemId: it.id, toReserve: true),
+                icon: const Icon(Icons.move_down),
+                label: Text(tx('Move', 'نقل')),
+              ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ItemDetailScreen(store: s, itemId: it.id))),
+              icon: const Icon(Icons.open_in_new),
+              label: Text(tx('Open item', 'فتح المادة')),
+            ),
+          ]),
+        ]),
       ),
     );
   }

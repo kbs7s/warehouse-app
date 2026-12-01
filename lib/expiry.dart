@@ -26,13 +26,15 @@ int _daysBetween(String from, String to) =>
 
 extension ExpiryBook on WarehouseStore {
   /// Every expiry date entered, soonest first. Items with nothing in stock are left out unless [all].
-  List<ExpiryInfo> expiryList({bool all = false, String? today}) {
+  /// [reserve] true keeps only the dates of the reserve store.
+  List<ExpiryInfo> expiryList({bool all = false, String? today, bool reserve = false}) {
     final t = today ?? todayIso();
     final out = <ExpiryInfo>[];
     for (final i in items) {
       if (!i.active || i.expiries.isEmpty) continue;
       if (!all && stock(i.id).total <= 0) continue;
       for (final b in i.expiries) {
+        if (reserve && !inReserve(i, b)) continue;
         final d = _daysBetween(t, b.date);
         final level = d <= 0
             ? ExpiryLevel.expired
@@ -54,4 +56,9 @@ extension ExpiryBook on WarehouseStore {
 
 /// "12 Mar 2027 · 40 · lot A12" for one batch.
 String batchLine(ExpiryBatch b, String unit) =>
-    [fmtDate(b.date), if (b.qty != null) '${fmtQty(b.qty!)} $unit'.trim(), if (b.lot != null && b.lot!.isNotEmpty) tx('lot ${b.lot}', 'تشغيلة ${b.lot}')].join(' · ');
+    [
+      fmtDate(b.date),
+      if (b.qty != null) '${fmtQty(b.qty!)} $unit'.trim(),
+      if (b.lot != null && b.lot!.isNotEmpty) tx('lot ${b.lot}', 'تشغيلة ${b.lot}'),
+      if (b.reserve) tx('reserve', 'الاحتياط'),
+    ].join(' · ');

@@ -163,6 +163,7 @@ class _HomeShellState extends State<HomeShell> implements Shell {
     ]),
     _Section('Reserve', 'الاحتياط', Icons.warehouse_outlined, Icons.warehouse, [
       ('Reserve store', 'مخزن الاحتياط', (s, _) => ReserveScreen(store: s)),
+      ('Expiry', 'الصلاحية', (s, _) => ExpiryScreen(key: const ValueKey('reserve-expiry'), store: s, reserve: true)),
       ('Moves', 'النقل', (s, _) => TransfersScreen(store: s)),
     ]),
     _Section('Equipment', 'المعدات', Icons.medical_services_outlined, Icons.medical_services, [

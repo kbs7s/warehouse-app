@@ -33,14 +33,16 @@ class ExpiryChip extends StatelessWidget {
 }
 
 /// Adds an expiry date to an item, or edits/deletes [batch].
-Future<void> editExpiry(BuildContext context, WarehouseStore store, String itemId, {ExpiryBatch? batch}) =>
-    showDialog(context: context, builder: (_) => _ExpiryForm(store: store, itemId: itemId, batch: batch));
+/// [reserve]: a new date starts as being in the reserve store (opened from the reserve page).
+Future<void> editExpiry(BuildContext context, WarehouseStore store, String itemId, {ExpiryBatch? batch, bool reserve = false}) =>
+    showDialog(context: context, builder: (_) => _ExpiryForm(store: store, itemId: itemId, batch: batch, reserve: reserve));
 
 class _ExpiryForm extends StatefulWidget {
-  const _ExpiryForm({required this.store, required this.itemId, this.batch});
+  const _ExpiryForm({required this.store, required this.itemId, this.batch, this.reserve = false});
   final WarehouseStore store;
   final String itemId;
   final ExpiryBatch? batch;
+  final bool reserve;
 
   @override
   State<_ExpiryForm> createState() => _ExpiryFormState();
@@ -50,6 +52,7 @@ class _ExpiryFormState extends State<_ExpiryForm> {
   late String? _date = widget.batch?.date;
   late final _qty = TextEditingController(text: widget.batch?.qty == null ? '' : fmtQty(widget.batch!.qty!).replaceAll(',', ''));
   late final _lot = TextEditingController(text: widget.batch?.lot);
+  late bool _reserve = widget.batch?.reserve ?? widget.reserve;
 
   @override
   Widget build(BuildContext context) {
@@ -85,6 +88,16 @@ class _ExpiryFormState extends State<_ExpiryForm> {
           ),
           const SizedBox(height: 12),
           TextField(controller: _lot, decoration: InputDecoration(labelText: tx('Lot / batch number (optional)', 'رقم التشغيلة (اختياري)'))),
+          // Items kept only in the reserve have all their dates there.
+          if (!(item?.reserveOnly ?? false)) ...[
+            const SizedBox(height: 4),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _reserve,
+              onChanged: (v) => setState(() => _reserve = v),
+              title: Text(tx('In the reserve store', 'في مخزن الاحتياط')),
+            ),
+          ],
         ]),
       ),
       actions: [
@@ -103,7 +116,7 @@ class _ExpiryFormState extends State<_ExpiryForm> {
             final lot = _lot.text.trim();
             widget.store.saveExpiry(
               widget.itemId,
-              ExpiryBatch(date: _date!, qty: parseNum(_qty.text), lot: lot.isEmpty ? null : lot),
+              ExpiryBatch(date: _date!, qty: parseNum(_qty.text), lot: lot.isEmpty ? null : lot, reserve: _reserve),
               replacing: widget.batch,
             );
             Navigator.pop(context);
@@ -117,8 +130,11 @@ class _ExpiryFormState extends State<_ExpiryForm> {
 
 /// Every expiry date entered, soonest first, with filters.
 class ExpiryScreen extends StatefulWidget {
-  const ExpiryScreen({super.key, required this.store});
+  const ExpiryScreen({super.key, required this.store, this.reserve = false});
   final WarehouseStore store;
+
+  /// Only the dates of the boxes kept in the reserve store.
+  final bool reserve;
 
   @override
   State<ExpiryScreen> createState() => _ExpiryScreenState();
@@ -134,21 +150,23 @@ class _ExpiryScreenState extends State<ExpiryScreen> {
   Widget build(BuildContext context) {
     final s = widget.store;
     final t = Theme.of(context);
-    final all = s.expiryList(all: true);
-    final inStock = s.expiryList();
+    final r = widget.reserve;
+    final all = s.expiryList(all: true, reserve: r);
+    final inStock = s.expiryList(reserve: r);
     final expired = [for (final e in inStock) if (e.level == ExpiryLevel.expired) e];
-    final alerts = s.expiryAlerts;
+    final alerts = [for (final e in inStock) if (e.level != ExpiryLevel.later) e];
     final soon = inStock.where((e) => e.level == ExpiryLevel.soon).length;
     final base = switch (_show) { _Show.alerts => alerts, _Show.expired => expired, _Show.all => all };
     final q = _q.trim().toLowerCase();
     final list = [for (final e in base) if (q.isEmpty || e.item.name.toLowerCase().contains(q) || e.item.id.toLowerCase().contains(q)) e];
 
     return Scaffold(
-      appBar: HeaderBar(title: Text(tx('Expiry dates', 'تواريخ الانتهاء')), bottom: SubNav.bar(context)),
+      appBar: HeaderBar(
+          title: Text(r ? tx('Reserve expiry dates', 'صلاحية الاحتياط') : tx('Expiry dates', 'تواريخ الانتهاء')), bottom: SubNav.bar(context)),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
-          final id = await pickItem(context, s);
-          if (id != null && context.mounted) await editExpiry(context, s, id);
+          final id = await pickItem(context, s, all: r);
+          if (id != null && context.mounted) await editExpiry(context, s, id, reserve: r);
         },
         icon: const Icon(Icons.add),
         label: Text(tx('Add expiry date', 'إضافة تاريخ انتهاء')),
@@ -175,7 +193,7 @@ class _ExpiryScreenState extends State<ExpiryScreen> {
               label: tx('Dates entered', 'تواريخ مُدخلة'),
               value: '${all.length}',
               icon: Icons.event_note_outlined,
-              hint: tx('${s.items.where((i) => i.expiries.isNotEmpty).length} items', '${s.items.where((i) => i.expiries.isNotEmpty).length} مادة')),
+              hint: tx('${{for (final e in all) e.item.id}.length} items', '${{for (final e in all) e.item.id}.length} مادة')),
         ]),
         const SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
