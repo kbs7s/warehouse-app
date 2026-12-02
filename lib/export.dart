@@ -243,3 +243,74 @@ List<Sheet> monthSheets(
 
 Future<void> exportMonthExcel(WarehouseStore s, String file, List<Sheet> sheets) =>
     downloadFile(file, buildXlsx(sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+/// Month statistics, in the order the store keeps them: every item with its start-of-month stock,
+/// what was bought and what was issued, then what each department took.
+class MonthStats {
+  MonthStats(WarehouseStore s, List<MonthRow> rows, List<Receipt> issues)
+      : items = [for (final r in rows) if (r.opening != 0 || r.received != 0 || r.issued != 0 || r.closing != 0) r] {
+    final qty = <String, Map<String, num>>{}, count = <String, int>{};
+    for (final r in issues) {
+      final d = (r.department?.trim().isEmpty ?? true) ? tx('No department', 'بدون قسم') : r.department!.trim();
+      count[d] = (count[d] ?? 0) + 1;
+      final m = qty.putIfAbsent(d, () => {});
+      for (final l in r.lines) {
+        m[l.itemId] = (m[l.itemId] ?? 0) + l.qty;
+      }
+    }
+    num total(Map<String, num> m) => m.values.fold<num>(0, (a, b) => a + b);
+    for (final d in qty.keys.toList()..sort((a, b) => total(qty[b]!).compareTo(total(qty[a]!)))) {
+      departments.add((
+        name: d,
+        receipts: count[d]!,
+        lines: [
+          for (final e in (qty[d]!.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
+            (id: e.key, name: s.item(e.key)?.name ?? e.key, unit: s.item(e.key)?.unit ?? '', qty: e.value),
+        ],
+      ));
+    }
+  }
+
+  final List<MonthRow> items;
+  final List<({String name, int receipts, List<({String id, String name, String unit, num qty})> lines})> departments = [];
+}
+
+/// Excel sheet names: at most 31 characters, none of : \ / ? * [ ], and each one different.
+String _sheetName(String name, Set<String> used) {
+  var base = name.replaceAll(RegExp(r'[:\\/?*\[\]]'), ' ').trim();
+  if (base.isEmpty) base = tx('Department', 'قسم');
+  if (base.length > 31) base = base.substring(0, 31);
+  var n = base, i = 2;
+  while (used.contains(n.toLowerCase())) {
+    final tail = ' ($i)';
+    n = '${base.substring(0, base.length + tail.length > 31 ? 31 - tail.length : base.length)}$tail';
+    i++;
+  }
+  used.add(n.toLowerCase());
+  return n;
+}
+
+/// The month statistics workbook: the items sheet first, then one sheet per department.
+List<Sheet> monthStatsSheets(WarehouseStore s, {required String title, required List<MonthRow> rows, required List<Receipt> issues}) {
+  final st = MonthStats(s, rows, issues);
+  final used = <String>{};
+  num sum(Iterable<num> v) => v.fold<num>(0, (a, b) => a + b);
+  final itemsName = _sheetName(tx('Items', 'المواد'), used);
+  return [
+    Sheet(itemsName, [
+      for (final (en, ar) in [('Code', 'الرمز'), ('Item', 'المادة'), ('Unit', 'الوحدة'), ('Start of month', 'رصيد بداية الشهر'),
+        ('Bought', 'المشتريات'), ('Issued', 'الصرفيات'), ('End of month', 'رصيد نهاية الشهر')]) tx(en, ar),
+    ], [
+      for (final r in st.items) [r.itemId, r.name, r.unit, r.opening, r.received, r.issued, r.closing],
+      [null, tx('Total', 'المجموع'), null, sum(st.items.map((r) => r.opening)), sum(st.items.map((r) => r.received)),
+        sum(st.items.map((r) => r.issued)), sum(st.items.map((r) => r.closing))],
+    ], rightToLeft: isAr),
+    for (final d in st.departments)
+      Sheet(_sheetName(d.name, used), [
+        for (final (en, ar) in [('Code', 'الرمز'), ('Item', 'المادة'), ('Qty', 'الكمية'), ('Unit', 'الوحدة')]) tx(en, ar),
+      ], [
+        for (final l in d.lines) [l.id, l.name, l.qty, l.unit],
+        [null, tx('Total (${d.receipts} receipts)', 'المجموع (${d.receipts} وصل)'), sum(d.lines.map((l) => l.qty)), null],
+      ], rightToLeft: isAr),
+  ];
+}

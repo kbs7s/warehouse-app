@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 
 import 'l10n.dart';
 import 'expiry.dart';
+import 'export.dart';
 import 'models.dart';
 import 'month.dart';
 import 'store.dart';
@@ -611,3 +612,113 @@ Future<Uint8List> buildMonthReportPdf(WarehouseStore store,
   ));
   return doc.save();
 }
+
+
+/// Month statistics: every item with its start-of-month stock, purchases, issues and end stock,
+/// then one section per department with the items it took and how many.
+Future<Uint8List> buildMonthStatsPdf(WarehouseStore store,
+    {required String title, required String from, required String to, required List<MonthRow> rows, required List<Receipt> issues}) async {
+  final doc = pw.Document(theme: await _pdfTheme(), title: title);
+  final st = MonthStats(store, rows, issues);
+  const cell = pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3);
+  final bold = pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9.5);
+  const small = pw.TextStyle(fontSize: 9.5);
+  const teal = PdfColor.fromInt(0xFF0F766E);
+  num sum(Iterable<num> v) => v.fold<num>(0, (a, b) => a + b);
+  // The PDF font has no direction marks: numbers are laid out left to right instead.
+  String fmtQty(num v) => _qtyPlain(v);
+
+  pw.Widget table(List<String> head, List<List<String>> body, List<pw.TableColumnWidth> widths, {Set<int> numeric = const {}, bool total = false}) =>
+      pw.Table(
+        border: pw.TableBorder.all(color: PdfColors.grey400, width: .5),
+        columnWidths: _widths(widths),
+        children: [
+          pw.TableRow(
+              repeat: true,
+              decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+              children: _cols([for (final h in head) pw.Padding(padding: cell, child: pw.Text(h, style: bold))])),
+          for (final (ri, row) in body.indexed)
+            pw.TableRow(
+                decoration: total && ri == body.length - 1 ? const pw.BoxDecoration(color: PdfColors.grey100) : null,
+                children: _cols([
+                  for (final (i, v) in row.indexed)
+                    pw.Padding(
+                        padding: cell,
+                        child: numeric.contains(i)
+                            ? pw.Text(v, textAlign: _num, textDirection: pw.TextDirection.ltr, style: total && ri == body.length - 1 ? bold : small)
+                            : _name(v, style: total && ri == body.length - 1 ? bold : small)),
+                ])),
+        ],
+      );
+
+  pw.Widget header(pw.Context _) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+          pw.Text(tx('Month statistics · $title', 'إحصائية الشهر · $title'),
+              style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold, color: teal)),
+          _name(store.companyName.isEmpty ? 'قسم التجهيز' : store.companyName, style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+        ]),
+        pw.Text('${fmtDate(from)} – ${fmtDate(to)}', style: const pw.TextStyle(color: PdfColors.grey700)),
+        pw.Divider(color: PdfColors.grey400),
+      ]);
+  pw.Widget footer(pw.Context c) => pw.Align(
+      alignment: _end,
+      child: pw.Text(tx('$title · page ${c.pageNumber} of ${c.pagesCount}', '$title · صفحة ${c.pageNumber} من ${c.pagesCount}'),
+          style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)));
+  pw.Widget heading(String t) => pw.Padding(
+      padding: const pw.EdgeInsets.only(top: 4, bottom: 6), child: pw.Text(t, style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: teal)));
+
+  doc.addPage(pw.MultiPage(
+    pageFormat: PdfPageFormat.a4,
+    textDirection: _dir,
+    margin: const pw.EdgeInsets.all(28),
+    header: header,
+    footer: footer,
+    build: (_) => [
+      heading(tx('Items', 'المواد')),
+      table(
+        [tx('Item', 'المادة'), tx('Unit', 'الوحدة'), tx('Start of month', 'رصيد البداية'), tx('Bought', 'المشتريات'), tx('Issued', 'الصرفيات'),
+          tx('End of month', 'رصيد النهاية')],
+        [
+          for (final r in st.items) [r.name, r.unit, fmtQty(r.opening), fmtQty(r.received), fmtQty(r.issued), fmtQty(r.closing)],
+          [tx('Total', 'المجموع'), '', fmtQty(sum(st.items.map((r) => r.opening))), fmtQty(sum(st.items.map((r) => r.received))),
+            fmtQty(sum(st.items.map((r) => r.issued))), fmtQty(sum(st.items.map((r) => r.closing)))],
+        ],
+        const [pw.FlexColumnWidth(), pw.FixedColumnWidth(52), pw.FixedColumnWidth(62), pw.FixedColumnWidth(58), pw.FixedColumnWidth(58),
+          pw.FixedColumnWidth(62)],
+        numeric: {2, 3, 4, 5},
+        total: true,
+      ),
+    ],
+  ));
+
+  // Each department on its own page.
+  for (final d in st.departments) {
+    doc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      textDirection: _dir,
+      margin: const pw.EdgeInsets.all(28),
+      header: header,
+      footer: footer,
+      build: (_) => [
+        pw.Row(children: [
+          _name(d.name, style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: teal)),
+          pw.Text('  ·  ${tx('${d.receipts} receipts', '${d.receipts} وصل')}', style: const pw.TextStyle(color: PdfColors.grey700)),
+        ]),
+        pw.SizedBox(height: 6),
+        table(
+          [tx('Code', 'الرمز'), tx('Item', 'المادة'), tx('Qty', 'الكمية'), tx('Unit', 'الوحدة')],
+          [
+            for (final l in d.lines) [l.id, l.name, fmtQty(l.qty), l.unit],
+            ['', tx('Total', 'المجموع'), fmtQty(sum(d.lines.map((l) => l.qty))), ''],
+          ],
+          const [pw.FixedColumnWidth(50), pw.FlexColumnWidth(), pw.FixedColumnWidth(70), pw.FixedColumnWidth(70)],
+          numeric: {2},
+          total: true,
+        ),
+      ],
+    ));
+  }
+  return doc.save();
+}
+
+String _qtyPlain(num v) => fmtQtyRaw(v);

@@ -10,9 +10,12 @@ import 'package:warehouse_app/main.dart';
 import 'package:warehouse_app/month.dart';
 import 'package:warehouse_app/models.dart';
 import 'package:warehouse_app/pdf.dart';
+import 'package:warehouse_app/export.dart';
 import 'package:warehouse_app/screens/departments_screen.dart';
+import 'package:warehouse_app/screens/receipt_screens.dart' show countedInPacks;
 import 'package:warehouse_app/store.dart';
 import 'package:warehouse_app/ui.dart';
+import 'package:warehouse_app/xlsx.dart';
 
 void main() {
   late WarehouseStore store;
@@ -271,6 +274,11 @@ void main() {
     expect(find.text('1 Sep 2026 – 30 Sep 2026'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextField, 'Operations'), '120');
     await t.tap(find.widgetWithText(FilledButton, 'Close month'));
+    await t.pumpAndSettle();
+    // The month statistics are offered right away.
+    expect(find.text('September 2026 is closed'), findsOneWidget);
+    expect(find.text('PDF'), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'Close'));
     await t.pumpAndSettle();
     expect(store.monthCloses.single.from, '2026-09-01');
     expect(store.monthCloses.single.stats, {'operations': 120});
@@ -694,6 +702,39 @@ void main() {
     expect(qr.length, greaterThan(5000));
     File('build/month-report.pdf').writeAsBytesSync(report);
     File('build/labels.pdf').writeAsBytesSync(labels);
+  });
+
+  test('month statistics: items with start, bought and issued, then a sheet and a PDF page per department', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    isAr = true;
+    final rows = store.monthRows('2026-09-01', '2026-09-30');
+    final issues = [for (final r in store.receipts) if ((r.date ?? '').startsWith('2026-09')) r];
+    final sheets = monthStatsSheets(store, title: '9/2026', rows: rows, issues: issues);
+    final pdf = await buildMonthStatsPdf(store, title: '9/2026', from: '2026-09-01', to: '2026-09-30', rows: rows, issues: issues);
+    isAr = false;
+    final items = sheets.first;
+    expect(items.name, 'المواد');
+    expect(items.header, ['الرمز', 'المادة', 'الوحدة', 'رصيد بداية الشهر', 'المشتريات', 'الصرفيات', 'رصيد نهاية الشهر']);
+    final p001 = rows.firstWhere((r) => r.itemId == 'P001');
+    expect(items.rows.firstWhere((r) => r[0] == 'P001'), ['P001', p001.name, p001.unit, p001.opening, p001.received, p001.issued, p001.closing]);
+    final depts = {for (final r in issues) r.department!.trim()};
+    expect(sheets.skip(1).map((x) => x.name).toSet(), depts);
+    // Each department sheet adds up to what was issued to it.
+    for (final sh in sheets.skip(1)) {
+      final want = issues.where((r) => r.department!.trim() == sh.name).expand((r) => r.lines).fold<num>(0, (a, l) => a + l.qty);
+      expect(sh.rows.last[2], want);
+    }
+    expect(pdf.length, greaterThan(10000));
+    File('build/month-stats.pdf').writeAsBytesSync(pdf);
+    File('build/month-stats.xlsx').writeAsBytesSync(buildXlsx(sheets));
+  });
+
+  test('packets and cartons are counted in packs', () {
+    expect(countedInPacks('باكيت'), isTrue);
+    expect(countedInPacks('خيط باكيت'), isTrue);
+    expect(countedInPacks('كارتون'), isTrue);
+    expect(countedInPacks('قطعة'), isFalse);
+    expect(countedInPacks('كيس'), isFalse);
   });
 }
 

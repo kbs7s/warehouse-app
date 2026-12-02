@@ -310,6 +310,7 @@ class _OpenMonthCard extends StatelessWidget {
     final m = store.closeMonth(to: isoDate(end), stats: readMonthStats(stats));
     if (context.mounted) {
       toast(context, tx('${monthName(m.from, m.to)} is in the Archive. A new month has started.', 'حُفظ ${monthName(m.from, m.to)} في الأرشيف. بدأ شهر جديد.'));
+      await showMonthStats(context, store, m, justClosed: true);
     }
   }
 }

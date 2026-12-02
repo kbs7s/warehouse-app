@@ -262,6 +262,10 @@ class _ClosedMonthScreenState extends State<ClosedMonthScreen> {
                     title: title, from: m.from, to: m.to, rows: m.rows, stats: m.stats, issues: r.issues, purchases: r.purchases)),
           ),
           IconButton(tooltip: tx('Export month to Excel', 'تصدير الشهر إلى إكسل'), icon: const Icon(Icons.table_view_outlined), onPressed: _export),
+          IconButton(
+              tooltip: tx('Month statistics (PDF, Excel)', 'إحصائية الشهر (PDF، إكسل)'),
+              icon: const Icon(Icons.query_stats),
+              onPressed: () => showMonthStats(context, s, m)),
           if (isLast)
             PopupMenuButton<String>(
               tooltip: tx('More', 'المزيد'),
@@ -567,4 +571,40 @@ class _KeptPurchaseScreen extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Month statistics of a closed month, as a PDF (to print or send) or an Excel workbook.
+Future<void> showMonthStats(BuildContext context, WarehouseStore s, MonthClose m, {bool justClosed = false}) {
+  final title = monthName(m.from, m.to);
+  final r = monthRecords(s, m);
+  final file = tx('Month statistics ${m.from.substring(0, 7)}', 'إحصائية الشهر ${m.from.substring(0, 7)}');
+  return showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: Icon(justClosed ? Icons.event_available : Icons.query_stats, size: 36),
+      title: Text(justClosed ? tx('$title is closed', 'تم إغلاق $title') : tx('Month statistics', 'إحصائية الشهر')),
+      content: SizedBox(
+        width: 420,
+        child: Text(tx(
+            'The statistics list every item with its start-of-month stock, purchases and issues, then what each department took.',
+            'الإحصائية فيها كل مادة مع رصيد بداية الشهر والمشتريات والصرفيات، ثم صرفيات كل قسم من المواد وأعدادها.')),
+      ),
+      actionsAlignment: MainAxisAlignment.center,
+      actions: [
+        FilledButton.icon(
+          onPressed: () => showPdfSheet(c,
+              name: file,
+              make: () => buildMonthStatsPdf(s, title: title, from: m.from, to: m.to, rows: m.rows, issues: r.issues)),
+          icon: const Icon(Icons.picture_as_pdf_outlined),
+          label: const Text('PDF'),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () => exportMonthExcel(s, '$file.xlsx', monthStatsSheets(s, title: title, rows: m.rows, issues: r.issues)),
+          icon: const Icon(Icons.table_view_outlined),
+          label: Text(tx('Excel', 'إكسل')),
+        ),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(tx('Close', 'إغلاق'))),
+      ],
+    ),
+  );
 }

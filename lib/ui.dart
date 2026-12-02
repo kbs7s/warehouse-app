@@ -12,6 +12,9 @@ final _moneyFmt = intl.NumberFormat('#,##0', 'en');
 String _ltr(num v, String s) => isAr && v < 0 ? '\u2066$s\u2069' : s;
 
 String fmtQty(num q) => _ltr(q, _qtyFmt.format(q));
+
+/// A quantity without direction marks, for places that lay numbers out left to right themselves (PDFs).
+String fmtQtyRaw(num q) => _qtyFmt.format(q);
 String get currency => tx('IQD', 'د.ع');
 String fmtMoney(num m) => '${_ltr(m, _moneyFmt.format(m == 0 ? 0 : m))} $currency'; // never "-0"
 String fmtDate(String? iso) {
