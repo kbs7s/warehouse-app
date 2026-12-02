@@ -8,6 +8,7 @@ import '../store.dart';
 import '../theme.dart';
 import '../ui.dart';
 import 'item_picker.dart';
+import 'scan.dart';
 import 'send_file.dart';
 
 /// List of issue receipts (items given to departments), newest first.
@@ -105,6 +106,13 @@ class _Line {
   _Line(this.itemId, num? qty) : qty = TextEditingController(text: qty == null ? '' : fmtQty(qty));
   final String itemId;
   final TextEditingController qty;
+  final focus = FocusNode();
+}
+
+/// Items counted in whole packs (a packet, a carton): one is the usual quantity, filled in by itself.
+bool countedInPacks(String unit) {
+  final u = unit.trim().toLowerCase();
+  return ['باكيت', 'باكت', 'كارتون', 'كرتون', 'packet', 'pack', 'carton'].any(u.contains);
 }
 
 class ReceiptEditor extends StatefulWidget {
@@ -165,7 +173,49 @@ class _ReceiptEditorState extends State<ReceiptEditor> {
 
   Future<void> _addItem() async {
     final id = await pickItem(context, store, already: {for (final l in _lines) l.itemId}, reserve: _reserve);
-    if (id != null) setState(() => _lines.add(_Line(id, null)));
+    if (id != null) _addLines([id]);
+  }
+
+  /// Scans several boxes one after another, then the quantities are typed.
+  Future<void> _scanItems() async {
+    final ids = await scanItems(context, store, already: {for (final l in _lines) l.itemId});
+    if (ids != null && ids.isNotEmpty) _addLines(ids);
+  }
+
+  /// Packets and cartons start at 1; for anything counted by the piece the cursor goes to its
+  /// quantity box (the first one still empty), so the keyboard stays up to type the number.
+  void _addLines(List<String> ids) {
+    final added = [
+      for (final id in ids)
+        if (!_lines.any((l) => l.itemId == id)) _Line(id, countedInPacks(store.item(id)?.unit ?? '') ? 1 : null),
+    ];
+    if (added.isEmpty) return;
+    setState(() => _lines.addAll(added));
+    final empty = added.where((l) => l.qty.text.isEmpty).firstOrNull;
+    if (empty != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) empty.focus.requestFocus();
+      });
+    }
+  }
+
+  /// After a quantity: on to the next empty quantity, if there is one.
+  void _nextEmpty(_Line from) {
+    final i = _lines.indexOf(from);
+    final next = [..._lines.skip(i + 1), ..._lines.take(i)].where((l) => l.qty.text.isEmpty).firstOrNull;
+    if (next != null) {
+      next.focus.requestFocus();
+    } else {
+      from.focus.unfocus();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final l in _lines) {
+      l.focus.dispose();
+    }
+    super.dispose();
   }
 
   Receipt? _build() {
@@ -341,6 +391,12 @@ class _ReceiptEditorState extends State<ReceiptEditor> {
             children: [
               Text(tx('Items', 'المواد'), style: Theme.of(context).textTheme.titleLarge),
               const Spacer(),
+              IconButton.filledTonal(
+                tooltip: tx('Scan several items', 'مسح عدة مواد'),
+                onPressed: _scanItems,
+                icon: const Icon(Icons.qr_code_scanner),
+              ),
+              const SizedBox(width: 8),
               FilledButton.tonalIcon(onPressed: _addItem, icon: const Icon(Icons.add), label: Text(tx('Add item', 'إضافة مادة'))),
             ],
           ),
@@ -397,8 +453,10 @@ class _ReceiptEditorState extends State<ReceiptEditor> {
               width: phone ? 84 : 120,
               child: TextField(
                 controller: l.qty,
-                autofocus: l.qty.text.isEmpty,
+                focusNode: l.focus,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                textInputAction: TextInputAction.next,
+                onSubmitted: (_) => _nextEmpty(l),
                 textAlign: TextAlign.end,
                 decoration: InputDecoration(labelText: tx('Qty', 'الكمية'), border: const OutlineInputBorder(), isDense: true),
               ),
